@@ -2,17 +2,29 @@ services:
   postgres:
     image: postgres:15-alpine
     container_name: app_postgres
-    restart: always
+    restart: unless-stopped
+    mem_limit: 512m
     environment:
       POSTGRES_USER: usuario_app
-      # Sem valor aqui de propósito: a senha vem do .env (gere com: openssl rand -base64 24).
+      # Sem valor aqui de propósito: a senha vem do .env 
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD no .env}
       POSTGRES_DB: gestao_contratos
     # Sem "ports": o banco só é acessível pelo backend, pela rede interna do Docker.
-    # Para abrir no seu PC: "127.0.0.1:5432:5432". O Docker ignora o UFW nas portas publicadas.
+    # Para abrir no PC: "127.0.0.1:5432:5432". Docker ignora o UFW nas portas publicadas.
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./backend/config/init.sql:/docker-entrypoint-initdb.d/init.sql
+
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U usuario_app -d gestao_contratos"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    logging: 
+      driver: json-file
+      options:
+        max-size: "10m"
+        mmax-file: "3"
 
   backend:
     build: ./backend
@@ -30,11 +42,11 @@ services:
       - SPRING_DATASOURCE_PASSWORD=${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD no .env}
       - GEMINI_API_KEY=${GEMINI_API_KEY}
       - GEMINI_MODEL=${GEMINI_MODEL:-gemini-3.5-flash-lite}
-      # Conta de administrador (vê todos os documentos). Os padrões servem só para desenvolvimento:
-      # defina KAUP_ADMIN_PASSWORD no .env antes de publicar, ou KAUP_ADMIN_ENABLED=false.
+      # Conta de administrador (vê todos os documentos). A senha é obrigatória:
+      # defina KAUP_ADMIN_PASSWORD no .env, ou desligue com KAUP_ADMIN_ENABLED=false.
       - KAUP_ADMIN_ENABLED=${KAUP_ADMIN_ENABLED:-true}
       - KAUP_ADMIN_EMAIL=${KAUP_ADMIN_EMAIL:-ADMIN@ADMIN}
-      - KAUP_ADMIN_PASSWORD=${KAUP_ADMIN_PASSWORD:-ADMIN}
+      - KAUP_ADMIN_PASSWORD=${KAUP_ADMIN_PASSWORD:?Defina KAUP_ADMIN_PASSWORD no .env}
       # Recuperação de senha SIMULADA (sem e-mail): o "código enviado" é sempre este. Só para desenvolvimento;
       # vazio desliga a recuperação.
       - KAUP_CODIGO_FAKE=${KAUP_CODIGO_FAKE-676869}
@@ -48,7 +60,13 @@ services:
       - KAUP_LIMITE_CADASTROS_POR_HORA=${KAUP_LIMITE_CADASTROS_POR_HORA:-5}
       - KAUP_SALTOS_DE_PROXY=${KAUP_SALTOS_DE_PROXY:-1}
     depends_on:
-      - postgres
+      postgres:
+        condition: service_healthy
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
 volumes:
   postgres_data:
